@@ -38,7 +38,7 @@ export const TLS_ASK_CACHE_MS = 30_000;
 const MAX_CACHED = 10_000;
 
 export interface TlsAskOptions {
-  config: Pick<HostConfig, 'appOrigin' | 'contentOrigin'>;
+  config: Pick<HostConfig, 'appOrigin' | 'contentOrigin' | 'additionalOrigins'>;
   catalog: Pick<Catalog, 'getArtifact'>;
   /** How long an answer is kept, ms (default {@link TLS_ASK_CACHE_MS}). */
   cacheMs?: number;
@@ -84,20 +84,24 @@ function domainOf(text: string | null): string | null {
 export function tlsAllowed(options: TlsAskOptions): (domain: string) => Promise<boolean> {
   const cacheMs = options.cacheMs ?? TLS_ASK_CACHE_MS;
   const now = options.now ?? Date.now;
-  const appHost = new URL(options.config.appOrigin).hostname;
-  // A proxy asks for the bare name; the template may carry a port (development), which the Host form needs.
-  const contentPort = new URL(options.config.contentOrigin.replace('{id}', 'x')).port;
+  const pairs = [options.config, ...(options.config.additionalOrigins ?? [])].map((pair) => ({
+    pair, appHost: new URL(pair.appOrigin).hostname,
+    contentPort: new URL(pair.contentOrigin.replace('{id}', 'x')).port,
+  }));
   const cache = new Map<string, { ok: boolean; at: number }>();
 
   const decide = async (domain: string): Promise<boolean> => {
-    if (domain === appHost) return true;
-    const host = contentPort ? `${domain}:${contentPort}` : domain;
-    const id = artifactOfContentHost(options.config, host);
-    // A page host: only when allowed, and only one the engine can place (a made-up `art-x--…` name costs a
-    // certificate request nothing).
-    if (!id) return !!options.pageHostsOnDemand && pageHostOf(options.config, host) !== null && !!options.pageHost && (await options.pageHost(host));
-    const artifact = await options.catalog.getArtifact(id);
-    return !!artifact && artifact.trashedAt === null;
+    for (const { pair, appHost, contentPort } of pairs) {
+      if (domain === appHost) return true;
+      const host = contentPort ? `${domain}:${contentPort}` : domain;
+      const id = artifactOfContentHost(pair, host);
+      if (id) {
+        const artifact = await options.catalog.getArtifact(id);
+        return !!artifact && artifact.trashedAt === null;
+      }
+      if (options.pageHostsOnDemand && options.pageHost && pageHostOf(pair, host)) return options.pageHost(host);
+    }
+    return false;
   };
 
   return async (text) => {

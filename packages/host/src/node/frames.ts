@@ -313,7 +313,6 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const log = options.log ?? (() => undefined);
   const now = options.now ?? (() => new Date());
   const policy = pageNetworkPolicy(options.network, config.pageCdnOrigins);
-  const appOrigin = new URL(config.appOrigin).origin;
   const rooms = new Map<string, Room>();
   const opening = new Map<string, Promise<Room>>();
   /** The viewer of the request being handled (the agent hook and comment touches are called inside it). */
@@ -332,19 +331,30 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     } catch {
       // none yet
     }
-    index.set(id, known);
-    return known;
+    if (!index.has(id)) index.set(id, known);
+    return index.get(id)!;
   };
+  // Two entry points may open the same page at once. Serialize updates to its on-disk index.
+  const pendingIndex = new Map<string, Promise<void>>();
   const remember = async (id: string, opaque: string, ref: PrincipalRef): Promise<void> => {
-    const known = await loadIndex(id);
-    const had = known.get(opaque);
-    if (had && refKey(had) === refKey(ref)) return;
-    known.set(opaque, ref);
-    await mkdir(indexDir, { recursive: true, mode: 0o700 });
-    const file = join(indexDir, `${id}.json`);
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, JSON.stringify(Object.fromEntries(known)), { mode: 0o600 });
-    await rename(temp, file);
+    const update = async () => {
+      const known = await loadIndex(id);
+      const had = known.get(opaque);
+      if (had && refKey(had) === refKey(ref)) return;
+      await mkdir(indexDir, { recursive: true, mode: 0o700 });
+      const file = join(indexDir, `${id}.json`);
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify({ ...Object.fromEntries(known), [opaque]: ref }), { mode: 0o600 });
+      await rename(temp, file);
+      known.set(opaque, ref);
+    };
+    const turn = (pendingIndex.get(id) ?? Promise.resolve()).then(update, update);
+    pendingIndex.set(id, turn);
+    try {
+      await turn;
+    } finally {
+      if (pendingIndex.get(id) === turn) pendingIndex.delete(id);
+    }
   };
 
   /** The page's origin for a viewer of an artifact: its own page host. */
@@ -369,20 +379,23 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
 
   const envOf = (artifact: ArtifactRow, type: SiteFrameType, agentName: string): FrameEnv => {
     const id = artifact.id;
-    const shell = contentOriginOf(config, id);
-    const socket = shell.replace(/^http/, 'ws');
+    const origins = (content: string): FrameEnv['origins'] => {
+      const shell = contentOriginOf(config, id);
+      return {
+        shell, shellOrigins: [shell], content,
+        connectSrc: [shell.replace(/^http/, 'ws')],
+        frameSrc: pageHostSource(config),
+        outer: [config.appOrigin],
+      };
+    };
     return {
       id,
       title: artifact.title,
       log: (line) => log(`page ${id}: ${line}`),
-      origins: {
-        shell,
-        shellOrigins: [shell],
-        // The template's form: the core checks it differs from the shell's; each viewer's own is `pageOrigin`.
-        content: pageOriginOf(config, id, 'a'.repeat(24)),
-        connectSrc: [socket],
-        frameSrc: pageHostSource(config),
-        outer: [appOrigin],
+      origins: origins(pageOriginOf(config, id, 'a'.repeat(24))),
+      originsFor: (req) => {
+        const placed = req.peer as Placed | null;
+        return placed && config.additionalOrigins?.length ? origins(pageOrigin(id, placed.viewer)) : null;
       },
       viewer: (req) => {
         const placed = req.peer as Placed | null;
@@ -431,7 +444,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       // A site that makes media: the viewer's Shell makes it in the browser, and this server keeps the files.
       ...(options.mediaBy ? { mediaBy: 'shell' as const } : {}),
       // `embed`: the artifact a link names, as the viewer who asks may open it now (the access cache their page uses).
-      embeds: { resolve: (link, req) => pageEmbedTarget(link, refOf(req), appOrigin, (target, ref) => cache.role(target, ref)) },
+      embeds: { resolve: (link, req) => pageEmbedTarget(link, refOf(req), config.appOrigin, (target, ref) => cache.role(target, ref)) },
     };
   };
 
@@ -492,8 +505,8 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   };
 
   /** A page host's reader: the principal its opaque part was made for, with their live role. */
-  const placeReader = async (host: string | undefined): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
-    const named = pageHostOf(config, host);
+  const placeReader = async (host: string | undefined, allOrigins = false): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
+    const named = pageHostOf(config, host) ?? (allOrigins && config.additionalOrigins?.map((pair) => pageHostOf(pair, host)).find(Boolean));
     if (!named) return null;
     const known = await loadIndex(named.id);
     const ref = known.get(named.opaque) ?? (await recoverPageReader(catalog, config, named.id, named.opaque));
@@ -620,7 +633,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     openIds: () => [...rooms.keys()],
 
     async pageHostAllowed(host) {
-      return (await placeReader(host).catch(() => null)) !== null;
+      return (await placeReader(host, true).catch(() => null)) !== null;
     },
 
     typeChanged(typeId) {

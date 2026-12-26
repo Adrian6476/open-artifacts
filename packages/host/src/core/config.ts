@@ -60,6 +60,18 @@ export class ConfigError extends Error {
   }
 }
 
+export function validateOriginPair(appOrigin: string, contentOrigin: string, contentSameSite: boolean): void {
+  const hostProblem = contentHostProblem(appOrigin, contentOrigin);
+  if (hostProblem) throw new ConfigError('OA_CONTENT_ORIGIN', hostProblem);
+  if (!contentSameSite && siteOf(new URL(appOrigin)) === siteOf(new URL(contentOrigin.replace('{id}', 'art-0000000000')))) {
+    throw new ConfigError(
+      'OA_CONTENT_ORIGIN',
+      `must be a different site from OA_APP_ORIGIN (${appOrigin}), so that artifact pages cannot reach the session cookie: use another registrable domain. ` +
+        `With only one domain, OA_CONTENT_SAME_SITE=true allows it, at a cost: read "One domain for both" in docs/hosting.md first.`,
+    );
+  }
+}
+
 /** The host configuration from environment variables. */
 export function parseConfig(env: Record<string, string | undefined>): HostConfig {
   const value = (name: string): string | undefined => {
@@ -71,15 +83,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const appOrigin = parseOrigin('OA_APP_ORIGIN', value('OA_APP_ORIGIN') ?? DEFAULT_APP_ORIGIN, allowHttp);
   const contentOrigin = parseContentOrigin(value('OA_CONTENT_ORIGIN') ?? DEFAULT_CONTENT_ORIGIN, allowHttp);
   const contentSameSite = parseBoolean('OA_CONTENT_SAME_SITE', value('OA_CONTENT_SAME_SITE') ?? 'false');
-  const hostProblem = contentHostProblem(appOrigin, contentOrigin);
-  if (hostProblem) throw new ConfigError('OA_CONTENT_ORIGIN', hostProblem);
-  if (!contentSameSite && siteOf(new URL(appOrigin)) === siteOf(new URL(contentOrigin.replace('{id}', 'art-0000000000')))) {
-    throw new ConfigError(
-      'OA_CONTENT_ORIGIN',
-      `must be a different site from OA_APP_ORIGIN (${appOrigin}), so that artifact pages cannot reach the session cookie: use another registrable domain. ` +
-        `With only one domain, OA_CONTENT_SAME_SITE=true allows it, at a cost: read "One domain for both" in docs/hosting.md first.`,
-    );
-  }
+  validateOriginPair(appOrigin, contentOrigin, contentSameSite);
 
   const keysText = value('OA_SIGNING_KEYS');
   if (!keysText) throw new ConfigError('OA_SIGNING_KEYS', `is required: one or more random secrets of at least ${MIN_SIGNING_KEY_LENGTH} characters, comma-separated (the first signs).`);

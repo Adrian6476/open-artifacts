@@ -25,6 +25,7 @@ services:
     init: true
     environment:
       OA_APP_ORIGIN: https://${APP_HOST:?set APP_HOST in .env}
+      OA_ADDITIONAL_ORIGINS: ${OA_ADDITIONAL_ORIGINS:-}
       OA_CONTENT_ORIGIN: https://{id}.${CONTENT_DOMAIN:?set CONTENT_DOMAIN in .env}
       # true only when CONTENT_DOMAIN is APP_HOST's own domain (docs/hosting.md, "One domain for both").
       OA_CONTENT_SAME_SITE: ${OA_CONTENT_SAME_SITE:-false}

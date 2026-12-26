@@ -207,8 +207,6 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
   const log = options.log ?? (() => undefined);
   const now = options.now ?? (() => new Date());
   const linkPresence = options.linkPresence ?? { online: () => false };
-  const app = new URL(config.appOrigin);
-  const appOrigin = app.origin;
   const secret = randomBytes(32).toString('hex');
   const cache = new AccessCache(catalog, config, { ...options.access, now, ...(options.plugins ? { plugins: options.plugins } : {}) });
   const plugins = options.plugins;
@@ -259,18 +257,18 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     if (!access || access.artifact.trashedAt !== null || access.artifact.type !== 'design-system') return null;
     const project = join(rootOf(sourceId), 'project');
     if (!(await folders.ready(sourceId)) || !(await isDirectory(project))) return null;
-    return { title: access.artifact.title, url: artifactUrl(sourceId), open: appOrigin + shellPath(sourceId), files: folderFiles(project) };
+    return { title: access.artifact.title, url: artifactUrl(sourceId), open: config.appOrigin + shellPath(sourceId), files: folderFiles(project) };
   };
 
   const makesMedia = siteMakesMedia({ config, plugins: options.plugins });
   const hosting: TypeServerHosting = {
     // The Shell makes an editor's media in the browser; this server keeps the files (`site-media.ts`).
     ...(makesMedia ? { media: true } : {}),
-    hostAllowed: (host) => isHostOf(host, app) || artifactOfContentHost(config, host) !== null,
+    hostAllowed: (host) => isHostOf(host, new URL(config.appOrigin)) || artifactOfContentHost(config, host) !== null,
     artifactOfHost: (host) => artifactOfContentHost(config, host),
     pageBase: (id) => `${contentOriginOf(config, id)}/`,
-    shellUrl: (id) => appOrigin + shellPath(id),
-    appOrigin,
+    shellUrl: (id) => config.appOrigin + shellPath(id),
+    get appOrigin() { return config.appOrigin; },
     frameAncestors: config.frameAncestors,
     ownerName: (id) => ownerNames.get(id)?.name ?? 'Owner',
     mayAskAgent: (id, viewer) => viewer.role === 'editor' && editorsAsk.get(id) === true,
@@ -515,7 +513,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
       const segment = frames?.runs(artifact.type) ? PAGE_TYPE : artifact.type;
       const pageUrl = new URL(`${segment}/${encodeURIComponent(token)}/`, `${contentOriginOf(config, artifact.id)}/`).href;
       const framed = new URL(pageUrl);
-      framed.searchParams.set(SHELL_PARAMS.shell, appOrigin);
+      framed.searchParams.set(SHELL_PARAMS.shell, config.appOrigin);
       return { url: framed.href, pageUrl, token };
     },
 

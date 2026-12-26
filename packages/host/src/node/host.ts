@@ -23,7 +23,8 @@ import { HostEvents } from '../core/events.ts';
 import { httpError, json, type Handler } from '../core/http.ts';
 import { linkApiRoutes } from '../core/link/routes.ts';
 import { LINK_MAX_BODY_BYTES, type LinkServices } from '../core/link/services.ts';
-import { parseMcpConfig, type McpConfig } from '../core/mcp/config.ts';
+import { roomOrigins } from './origins.ts';
+import { isLocalHostname, MCP_PATH, parseMcpConfig, type McpConfig } from '../core/mcp/config.ts';
 import { ConfigError, signInMethodsProblem } from '../core/config.ts';
 import { connectedAppRoutes } from '../core/mcp/oauth.ts';
 import { isMcpPath, MCP_MAX_BODY_BYTES } from '../core/mcp/routes.ts';
@@ -427,8 +428,9 @@ async function assemble(options: StartHostOptions, ground: Ground, log: (line: s
   // The published types run where pages run (they are pages of a type someone published).
   const siteTypes = pages ? nodeSiteTypes({ dataDir: env.dataDir, driver: catalog.driver, log, store }) : null;
   await siteTypes?.load();
+  const origins = roomOrigins(config);
   const rooms = await createRooms({
-    config,
+    config: origins.config,
     catalog,
     dataDir: env.dataDir,
     folders,
@@ -484,25 +486,30 @@ async function assemble(options: StartHostOptions, ground: Ground, log: (line: s
     // An app on a local origin (development, tests) may deliver to local addresses.
     webhooks: options.mcp?.webhooks ?? nodeWebhookFetch({ allowPrivate: mcpConfig.local }),
   });
-  // The OAuth authorization page reads the session cookie: the same duplicate-cookie guard as the app's routes.
-  const handleMcp = guardAppOrigin<AppCtx>(mcpRoutes({ config: mcpConfig, services: mcp, ...(options.mcp?.waitCapMs ? { waitCapMs: options.mcp.waitCapMs } : {}) }));
   // Webhook deliveries: woken by the outbox events of this process, and by its own timer for retries.
   const webhooks = mcpConfig.events?.delivery.includes('webhook')
     ? startMcpWebhooks({ catalog, config: mcpConfig, signingKeys: config.signingKeys, events, deps: mcp.webhooks ?? mcp.cimd, log })
     : null;
-  const handler: Handler<AppCtx> = (request, ctx) => (isMcpPath(new URL(request.url).pathname) ? handleMcp(request, ctx) : appHandler(request, ctx));
-  const ctx: AppCtx = { config, catalog, now: () => new Date(), log, ...services, ...(link.siteTypes ? { siteTypes: link.siteTypes } : {}), ...(plugins ? { plugins } : {}) };
-  const appOrigin = new URL(config.appOrigin);
-
-  const app = nodeHandler(handler, () => ctx, {
-    maxBodyBytes: (req) => maxBodyBytesOf(req.url),
-    log,
-    origin: (req: IncomingMessage) => {
-      const proto = options.trustProxy ? firstHeader(req.headers['x-forwarded-proto']) : undefined;
-      return `${proto === 'https' || proto === 'http' ? proto : appOrigin.protocol.slice(0, -1)}://${req.headers.host ?? appOrigin.host}`;
-    },
+  const sites = [config, ...(config.additionalOrigins ?? []).map((pair) => ({ ...config, ...pair }))];
+  const routes = sites.map((site) => {
+    const appOrigin = new URL(site.appOrigin);
+    const oauth = site === config ? mcpConfig : {
+      ...mcpConfig, issuer: site.appOrigin, resource: site.appOrigin + MCP_PATH, local: isLocalHostname(appOrigin.hostname),
+    };
+    // OAuth reads the session cookie and needs the same duplicate-cookie guard as the app.
+    const handleMcp = guardAppOrigin<AppCtx>(mcpRoutes({ config: oauth, services: mcp, ...(options.mcp?.waitCapMs ? { waitCapMs: options.mcp.waitCapMs } : {}) }));
+    const handler: Handler<AppCtx> = (request, ctx) => isMcpPath(new URL(request.url).pathname) ? handleMcp(request, ctx) : appHandler(request, ctx);
+    const ctx: AppCtx = { config: site, catalog, now: () => new Date(), log, ...services, ...(link.siteTypes ? { siteTypes: link.siteTypes } : {}), ...(plugins ? { plugins } : {}) };
+    const app = nodeHandler(handler, () => ctx, {
+      maxBodyBytes: (req) => maxBodyBytesOf(req.url),
+      log,
+      origin: (req: IncomingMessage) => {
+        const proto = options.trustProxy ? firstHeader(req.headers['x-forwarded-proto']) : undefined;
+        return `${proto === 'https' || proto === 'http' ? proto : appOrigin.protocol.slice(0, -1)}://${req.headers.host ?? appOrigin.host}`;
+      },
+    });
+    return { site, dispatch: dispatchByHost({ rooms, app, originAgentCluster: isPotentiallyTrustworthyOrigin(site.contentOrigin) }) };
   });
-  const dispatch = dispatchByHost({ rooms, app, originAgentCluster: isPotentiallyTrustworthyOrigin(config.contentOrigin) });
   const forwarded = (req: IncomingMessage): void => {
     if (!options.trustProxy) return;
     const host = firstHeader(req.headers['x-forwarded-host']);
@@ -511,26 +518,32 @@ async function assemble(options: StartHostOptions, ground: Ground, log: (line: s
   // The app answers only on its own host, in every mode, as the Cloudflare host does: a proxy's wildcard or the DNS
   // may send any name here (`login.example.com` under the artifacts' domain), and a sign-in page under it would be
   // same-site with every artifact. A content host goes to the rooms; anything else is refused before any handler.
-  const refused = (req: IncomingMessage): Response | null => {
+  const routeFor = (req: IncomingMessage): (typeof routes)[number] | Response => {
+    forwarded(req);
     const proto = options.trustProxy ? firstHeader(req.headers['x-forwarded-proto']) : undefined;
-    const kind = hostKindOf(config, req.headers.host, proto ?? appOrigin.protocol.slice(0, -1));
-    return kind.kind === 'stray' || kind.kind === 'malformed' ? wrongHostResponse(kind) : null;
+    for (const route of routes) {
+      const kind = hostKindOf(route.site, req.headers.host, proto);
+      if (kind.kind === 'malformed') return wrongHostResponse(kind);
+      if (kind.kind !== 'stray') {
+        if (routes.length > 1 && proto && proto !== 'https') return wrongHostResponse({ kind: 'malformed' });
+        return route;
+      }
+    }
+    return wrongHostResponse({ kind: 'stray', host: req.headers.host! });
   };
   front.open({
     check: async () => {
       await driver.get('SELECT 1 AS ok');
     },
     request(req, res) {
-      forwarded(req);
-      const refusal = refused(req);
-      if (refusal) return void sendResponse(res, refusal, { head: req.method === 'HEAD' });
-      dispatch.request(req, res);
+      const route = routeFor(req);
+      if (route instanceof Response) return void sendResponse(res, route, { head: req.method === 'HEAD' });
+      origins.run(route.site, () => route.dispatch.request(req, res));
     },
     upgrade(req, socket, head) {
-      forwarded(req);
-      const refusal = refused(req);
-      if (refusal) return void socket.end(`HTTP/1.1 ${refusal.status} ${refusal.status === 421 ? 'Misdirected Request' : 'Bad Request'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-      dispatch.upgrade(req, socket, head);
+      const route = routeFor(req);
+      if (route instanceof Response) return void socket.end(`HTTP/1.1 ${route.status} ${route.status === 421 ? 'Misdirected Request' : 'Bad Request'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      origins.run(route.site, () => route.dispatch.upgrade(req, socket, head));
     },
   });
   const { server } = front;

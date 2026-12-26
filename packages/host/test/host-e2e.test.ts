@@ -24,6 +24,7 @@ import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { HOME_BOOT_PLACEHOLDER, SHELL_BOOT_PLACEHOLDER } from '../src/core/app/pages.ts';
 import { parseConfig } from '../src/core/config.ts';
+import { parseNodeConfig } from '../src/node/origins.ts';
 import { parseNodeEnv } from '../src/node/env.ts';
 import { startHost, type RunningHost } from '../src/node/host.ts';
 
@@ -178,6 +179,82 @@ describe('host end to end (P1)', () => {
       if (file === 'host.db') assert.ok(info, file);
       if (info) assert.equal(info.mode & 0o777, 0o600, file);
     }
+  });
+
+  it('serves one live board through two independent HTTPS entry points', async (t) => {
+    const apps = ['https://app.example.com', 'https://app.example.org'];
+    const config = parseNodeConfig({
+      OA_APP_ORIGIN: apps[0],
+      OA_CONTENT_ORIGIN: 'https://{id}.first.example.net',
+      OA_ADDITIONAL_ORIGINS: JSON.stringify([{ appOrigin: apps[1], contentOrigin: 'https://{id}-oa.second.example.net' }]),
+      OA_OWNER_KEY: OWNER_KEY,
+      OA_SIGNING_KEYS: 'z'.repeat(40),
+    });
+    const env = parseNodeEnv({ OA_DATA_DIR: join(dir, 'multi'), OA_PORT: String(await freePort()), OA_BIND: '127.0.0.1', OA_ASSETS_DIR: join(dir, 'assets') });
+    const site = await startHost({ config, env, uiDir: usedBuiltUi ? BUILT_UI : join(dir, 'ui'), trustProxy: true, log: () => undefined });
+    t.after(() => site.stop());
+    const send = (method: string, url: string, headers: Record<string, string> = {}, body?: string | Uint8Array) =>
+      call(site.port, method, url, { 'x-forwarded-host': new URL(url).host, 'x-forwarded-proto': 'https', host: 'internal', ...headers }, body);
+    assert.equal((await send('GET', 'https://unknown.example.org/')).status, 421);
+    const form = new URLSearchParams({ key: OWNER_KEY, return_to: '/' }).toString();
+    const login = (app: string, origin = app) => send('POST', app + '/auth/owner-key', { origin, 'content-type': 'application/x-www-form-urlencoded' }, form);
+    assert.equal((await login(apps[0]!, apps[1])).status, 403);
+    const sessions = await Promise.all(apps.map(async (app) => {
+      const signed = await login(app);
+      assert.equal(signed.status, 303, signed.body);
+      assert.doesNotMatch(signed.headers['set-cookie']!.join(';'), /;\s*domain=/i);
+      return cookieOf(signed);
+    }));
+    assert.notEqual(sessions[0], sessions[1]);
+    const chunks: Buffer[] = [];
+    await writeZip(await archiveEntries(SAMPLE), async (chunk) => { chunks.push(chunk); });
+    const imported = await send('POST', apps[0] + '/api/open-artifacts.artifacts.import', {
+      origin: apps[0]!, cookie: sessions[0]!, 'content-type': 'application/zip',
+    }, Buffer.concat(chunks));
+    assert.equal(imported.status, 201, imported.body);
+    const { id } = json<ArtifactView>(imported);
+    const board = await site.catalog.getArtifact(id);
+    const page = await site.catalog.createArtifact({ type: 'page', title: 'Page', ownerUser: board!.ownerUser });
+    const root = site.rooms.rootOf(page.id);
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, '.artifact.json'), JSON.stringify({ type: 'page', id: page.id, capabilities: {} }));
+    await writeFile(join(root, 'index.html'), '<!doctype html><title>Test</title>');
+    const pages = await Promise.all(apps.map(async (app, i) => {
+      const cookie = sessions[i]!;
+      const discovery = await send('GET', app + '/.well-known/oauth-authorization-server');
+      assert.equal(json<{ issuer: string }>(discovery).issuer, app);
+      const share = await send('GET', app + '/api/open-artifacts.artifact.share?id=' + id, { cookie });
+      assert.equal(share.status, 200);
+      const shareUrl = json<ShareView>(share).links.viewer?.url;
+      assert.ok(shareUrl);
+      assert.equal(new URL(shareUrl).origin, app);
+      const content = 'https://' + id.replace('_', '-') + (i ? '-oa.second.example.net' : '.first.example.net');
+      const shell = await send('GET', app + '/a/' + id, { cookie });
+      assert.equal(shell.status, 200);
+      assert.ok(String(shell.headers['content-security-policy']).includes('frame-src ' + content));
+      const boot = json<ShellBoot>(await send('GET', app + '/api/open-artifacts.artifacts.boot?id=' + id, { cookie }));
+      assert.equal(boot.cloud?.appOrigin, app);
+      assert.equal(new URL(boot.pageUrl!).origin, content);
+      const pageBoot = json<ShellBoot>(await send('GET', app + '/api/open-artifacts.artifacts.boot?id=' + page.id, { cookie }));
+      const frame = await send('GET', pageBoot.pageUrl! + 'api/frame/session');
+      assert.equal(frame.status, 200, frame.body);
+      const session = json<{ outerOrigins: string[]; shellOrigin: string; contentOrigin: string }>(frame);
+      assert.deepEqual(session.outerOrigins, [app]);
+      assert.equal(session.shellOrigin, content.replace(id.replace('_', '-'), page.id.replace('_', '-')));
+      assert.ok(session.contentOrigin.endsWith(i ? '-oa.second.example.net' : '.first.example.net'));
+      const editor = await send('GET', boot.pageUrl!);
+      assert.equal(editor.status, 200);
+      assert.ok(String(editor.headers['content-security-policy']).includes(app));
+      const ws = await socketTo(site.port, boot.pageUrl! + '_api/events?client=' + randomBytes(4).toString('hex'), app);
+      ws.socket?.destroy();
+      assert.equal(ws.status, 101);
+      return boot.pageUrl!;
+    }));
+    const write = { client: 'multi', writes: [{ op: 'set', path: 'elements/paired', data: { type: 'note', text: 'Shared' } }] };
+    const saved = await send('POST', pages[1] + '_api/db/write', { 'content-type': 'application/json' }, JSON.stringify(write));
+    assert.equal(saved.status, 200, saved.body);
+    const read = await send('GET', pages[0] + '_api/db/get?path=elements%2Fpaired');
+    assert.equal(json<{ data: { text: string } }>(read).data.text, 'Shared');
   });
 
   it('walks the P1 story', async (t) => {

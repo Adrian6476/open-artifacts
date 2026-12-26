@@ -44,6 +44,7 @@ import { signInWith } from '../core/auth/accounts.ts';
 import { ensureOwnerKey, OWNER_KEY_ATTEMPTS, OWNER_KEY_HASH, OWNER_KEY_PROVIDER, OWNER_SUBJECT } from '../core/auth/owner-key.ts';
 import { SIGN_IN_PATH } from '../core/auth/routes.ts';
 import { newArtifactId, type Catalog } from '../core/catalog/catalog.ts';
+import { parseNodeConfig } from './origins.ts';
 import { ConfigError, DEFAULT_APP_ORIGIN, mediaSummary, parseConfig, sampleSummary, signInMethodsProblem } from '../core/config.ts';
 import { parseTrashDays } from '../core/catalog/trash.ts';
 import { LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE } from '../core/link/services.ts';
@@ -115,7 +116,7 @@ export async function withSigningKeys(env: Env, dataDir: string, log: (line: str
 async function settings(env: Env, log: (line: string) => void): Promise<{ config: HostConfig; node: ReturnType<typeof parseNodeEnv>; env: Env }> {
   const node = parseNodeEnv(env);
   const filled = await withSigningKeys(env, node.dataDir, log);
-  return { config: parseConfig(filled), node, env: filled };
+  return { config: parseNodeConfig(filled), node, env: filled };
 }
 
 /** The owner-key sign-in address with the key in the fragment (kept out of access logs). */
@@ -158,6 +159,7 @@ async function serve(env: Env): Promise<void> {
   log(`Open Artifacts host ${HOST_VERSION} listening on ${host.listening}`);
   log(`  app:     ${config.appOrigin}`);
   log(`  content: ${config.contentOrigin}${config.contentSameSite ? ' (same site as the app: OA_CONTENT_SAME_SITE)' : ''}`);
+  for (const pair of config.additionalOrigins ?? []) log(`  additional: ${pair.appOrigin} → ${pair.contentOrigin}`);
   if (config.frameAncestors?.length) log(`  portals: ${config.frameAncestors.join(', ')} (individual artifacts, existing permissions)`);
   log(`  data:   ${node.dataDir}`);
   if (host.store) log(`  artifacts: ${host.store.place}`);

@@ -75,6 +75,14 @@ describe('tls-ask', () => {
     assert.equal(await allowed('a b'), false);
   });
 
+  it('checks live artifacts on additional origins too', async () => {
+    const pair = { appOrigin: 'https://other.example.org', contentOrigin: 'https://{id}-oa.example.net' };
+    const allowed = tlsAllowed({ config: { ...config, additionalOrigins: [pair] }, catalog });
+    assert.equal(await allowed('other.example.org'), true);
+    assert.equal(await allowed(contentHostLabel(live) + '-oa.example.net'), true);
+    assert.equal(await allowed(contentHostLabel(trashed) + '-oa.example.net'), false);
+  });
+
   it('keeps answers briefly', async () => {
     let clock = 1_000;
     let reads = 0;

@@ -429,3 +429,27 @@ line) were run here without Docker, on http names; the `__Host-` case is covered
   or when someone presses Refresh), and only once the owner confirmed its data may be published.
 - One process serves the site; it is not built to run as several copies behind a load balancer.
 - Uploads and Link pushes up to 100 MiB, one file in a push up to 64 MiB.
+
+## Multiple HTTPS entry points
+
+A single Node host can serve one library and the same live editors through several reverse proxies. Keep the
+primary pair and add an array of pairs in the host environment. For example, in an environment file:
+
+```dotenv
+OA_APP_ORIGIN=https://app.example.com
+OA_CONTENT_ORIGIN=https://{id}.west.example.net
+OA_ADDITIONAL_ORIGINS='[{"appOrigin":"https://app.example.org","contentOrigin":"https://{id}.east.example.net"}]'
+```
+
+In the Docker example, use `APP_HOST` and `CONTENT_DOMAIN` for the primary pair. Add the other names to the
+proxy separately. Give each app hostname and each wildcard content domain DNS and TLS coverage. Forward the
+original Host and WebSocket upgrades to the same process. With `OA_TRUST_PROXY=1`, the trusted proxy must
+overwrite forwarded host and protocol headers. Restart the host when changing pairs.
+
+Each app hostname and each content template must be unique. All pairs require HTTPS. Keep every content site
+separate from every app site, including across pairs. The existing same-site opt-in weakens isolation and disables
+Page artifacts for the whole host. A content host can never serve as an app.
+
+Sign in separately on each app. Share links, editors and MCP discovery follow the entry point in use.
+Register each app's callback with your identity provider. Commands outside a request and background webhook
+delivery use the primary address. Removing the array restores single-entry routing without migrating data.

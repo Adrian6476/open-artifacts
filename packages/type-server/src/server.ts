@@ -951,11 +951,12 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
    * directive at all: `*` matches only network schemes, so it would refuse an app whose own page is `file://` or a
    * scheme of its own (`app://`), which frames the Shell around these pages and counts as an ancestor too.
    */
-  const appOrigin = hosting ? (hosting.appOrigin ?? new URL(hosting.shellUrl('art_0')).origin) : undefined;
-  const shellAncestors = appOrigin ? `'self' ${appOrigin}` : undefined;
-  const frameAncestors = shellAncestors && hosting?.frameAncestors?.length
-    ? [shellAncestors, ...hosting.frameAncestors].join(' ')
-    : shellAncestors;
+  // Hosted rooms can be reached through different app/content pairs concurrently.
+  const currentApp = () => hosting ? (hosting.appOrigin ?? new URL(hosting.shellUrl('art_0')).origin) : undefined;
+  const shellAncestors = () => hosting ? `'self' ${currentApp()}` : undefined;
+  const frameAncestors = () => hosting?.frameAncestors?.length
+    ? [shellAncestors(), ...hosting.frameAncestors].join(' ')
+    : shellAncestors();
   const viewer: Viewer = { id: 'owner', name: options.viewerName ?? 'You', role: 'owner' };
   /**
    * The owner as artifact `id`'s pages and stores know them. Several owners' artifacts share a hosted server, so there
@@ -3139,6 +3140,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   const refuseHosted = (req: IncomingMessage, res: ServerResponse, page: boolean): void => {
     // The Shell's broker calls from the app origin with a token that may have just stopped working (a reset link, a
     // revoked guest): let it read the refusal, and say yes to its preflight, so it sees a 403, not a network error.
+    const appOrigin = currentApp();
     if (appOrigin && req.headers.origin === appOrigin) {
       res.setHeader('access-control-allow-origin', appOrigin);
       res.setHeader('vary', 'Origin');
@@ -3156,7 +3158,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         return redirect(res, to);
       }
     }
-    return sharing.denied(req, res, page, frameAncestors);
+    return sharing.denied(req, res, page, frameAncestors());
   };
 
   /**
@@ -3254,7 +3256,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const to = hosting ? hostedShellOf(req) : reopenAddress(url);
       if (to) return redirect(res, to);
     }
-    if (page && isFramedNavigation(req)) return sendFrameDenied(res, 404, 'not_open', 'Not open', message, frameAncestors);
+    if (page && isFramedNavigation(req)) return sendFrameDenied(res, 404, 'not_open', 'Not open', message, frameAncestors());
     throw new HttpError(404, 'not_found', message);
   };
 
@@ -3379,7 +3381,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       snapshot = snapshotTokens.has(token!);
       // The owner over loopback, a guest by their share cookie, or nobody (a viewer, whoever, when read-only).
       const holder = snapshot ? viewer : localViewerOf(artifact, req);
-      if (!holder) return sharing.denied(req, res, pageDocument, frameAncestors);
+      if (!holder) return sharing.denied(req, res, pageDocument, frameAncestors());
       who = holder;
     }
     hold(artifact, res);
@@ -3392,8 +3394,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
      * files (`'self'`); a chat card's page is framed by the agent's app, whose address (an app's own scheme, a nested
      * sandbox) no list can name, so it says nothing; anything else as {@link frameAncestors}.
      */
-    const pageAncestors = framed ? undefined : hosting && snapshot ? "'none'" : frameAncestors;
-    const fileAncestors = framed ? undefined : hosting && snapshot ? "'self'" : frameAncestors;
+    const pageAncestors = framed ? undefined : hosting && snapshot ? "'none'" : frameAncestors();
+    const fileAncestors = framed ? undefined : hosting && snapshot ? "'self'" : frameAncestors();
     if (rest.length === 0) {
       // `/design/<token>` → `/design/<token>/` so relative URLs resolve.
       const location = hosting ? new URL(`${type}/${encodeURIComponent(token!)}/`, hosting.pageBase(artifact.id)).href + url.search : `${url.pathname}/${url.search}`;
@@ -3497,7 +3499,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       return send(res, 200, who.role === 'owner' ? html : withShim(html), mimeOf('index.html'), {
         'cache-control': 'private, no-store',
         vary: 'Cookie',
-        ...(hosting ? { 'content-security-policy': `frame-ancestors ${shellAncestors}` } : {}),
+        ...(hosting ? { 'content-security-policy': `frame-ancestors ${shellAncestors()}` } : {}),
       });
     }
     const file = rel === '' || rel === 'index.html' ? 'index.html' : rel;

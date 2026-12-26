@@ -406,3 +406,23 @@ curl -s -o /dev/null -D - -H 'cookie: __Host-oa_session=a; __Host-oa_session=b' 
   发布之后才有。
 - 站点是单个进程，不适合在负载均衡后面跑多份。
 - 上传和 Link 推送最大 100 MiB，一次推送里单个文件最大 64 MiB。
+
+## 多个 HTTPS 入口
+
+同一个 Node 进程可以通过不同的反向代理提供同一份作品库和实时编辑器。保留主入口，使用环境变量添加其他入口。例如：
+
+```dotenv
+OA_APP_ORIGIN=https://app.example.com
+OA_CONTENT_ORIGIN=https://{id}.west.example.net
+OA_ADDITIONAL_ORIGINS='[{"appOrigin":"https://app.example.org","contentOrigin":"https://{id}.east.example.net"}]'
+```
+
+使用 Docker 示例时，主入口仍由 `APP_HOST` 和 `CONTENT_DOMAIN` 设置。请在代理中另行配置新增域名。
+为每个应用域名和通配内容域名配置 DNS 和 TLS，将原始 Host 和 WebSocket 升级请求转发到同一进程。
+启用 `OA_TRUST_PROXY=1` 后，可信代理必须覆盖转发的主机名和协议头。修改入口后重启服务。
+
+应用主机名不能重复，内容域名模板也不能重复。所有入口都必须使用 HTTPS。每个内容站点都要与所有应用站点隔离，
+也要检查不同入口之间的组合。主动启用同站模式会降低隔离性，并在整个服务上禁用 Page 作品。内容主机不能充当应用主机。
+
+每个应用入口单独登录。分享链接、编辑器和 MCP 服务发现会使用当前入口。请在身份提供商处登记各入口的回调地址。
+命令行和后台 Webhook 仍使用主入口。移除新增入口配置即可恢复单入口运行，无需迁移数据。
