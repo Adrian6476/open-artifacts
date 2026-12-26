@@ -141,7 +141,7 @@ opaque part is an HMAC of the signing key over the artifact, the person and the 
 keeps access. See [Page artifacts](../../docs/hosting.md#page-artifacts) for details. `OA_PAGE_NETWORK` sets what
 pages may fetch. `OA_PAGE_CDN_ORIGINS` sets where they may load scripts, stylesheets and fonts from.
 
-With `OA_CONTENT_SAME_SITE=true` the host runs no Page artifacts or published types. Only site admins see
+By default with `OA_CONTENT_SAME_SITE=true` the host runs no Page artifacts or published types. Only site admins see
 **Settings → Types**. It lists the names and IDs of the host's built-in editors, with no management controls.
 Agents can list the types available to them by calling `Artifact {action: "list", scope: "types"}` on the
 [site's MCP server](../../docs/connecting-agents.md#remote-mcp).
@@ -289,6 +289,7 @@ naming the variable and what is wrong with it.
 | `OA_APP_ORIGIN` | `http://localhost:4900` | The app origin. It must be https unless it is localhost or a private network's name ([On a home or office network](#on-a-home-or-office-network)). It decides the session cookie: `__Host-oa_session` with `Secure` on https. |
 | `OA_CONTENT_ORIGIN` | `http://{id}.content.localhost:4900` | The content origin template. `{id}` must start the first label; a fixed suffix of a dash, letters and digits may follow it there, up to 8 characters (`https://{id}-oa.example.com`). It must be a different site from the app, unless `OA_CONTENT_SAME_SITE` is on. The same http rule applies. |
 | `OA_ADDITIONAL_ORIGINS` | none | Node only. JSON array of HTTPS `appOrigin` and `contentOrigin` pairs for one shared host. Configure all names on your proxy. See [multiple entry points](../../docs/hosting-server.md#multiple-https-entry-points). |
+| `OA_PAGE_ISOLATION` | `default` | Node fork only. [Sandbox mode](../../docs/hosting-server.md#optional-sandbox-for-page-artifacts-on-node) permits restricted same-site Page artifacts and admin-published types. |
 | `OA_CONTENT_SAME_SITE` | `false` | `true` lets the content origin be on the app's registrable domain (one domain for both). The person who runs the site decides, after reading "One domain for both" in `docs/hosting.md`. The app's host must still not be, or be under, a content host (no `art-` label). |
 | `OA_ALLOW_HTTP` | `false` | `true` allows plain http for any name, not only localhost and a private network. |
 | `OA_SIGNING_KEYS` | required, except on localhost or a private network, where `<OA_DATA_DIR>/keys.json` is made | Comma-separated secrets of at least 32 characters each. The first one signs and encrypts; all of them verify. |
@@ -342,7 +343,7 @@ made with it is still needed.
 | `OA_TYPES_DIR` | the checkout's `artifact-types` | The host reads each type's `artifact-type.json`, `SKILL.md` and optional `reference/` files here for remote MCP. The `page` folder supplies the page runtime. |
 | `OA_PAGE_NETWORK` | `self` | What a `page` artifact may fetch: `self` (its own origin only) or `https` (any https origin too). |
 | `OA_PAGE_CDN_ORIGINS` | none | https origins, comma-separated, a `page` artifact may load scripts, stylesheets and fonts from (a CDN), without being able to fetch from them. |
-| `OA_TYPES_PUBLISH` | `admins` | Who may publish a type to the site: `admins`, `members` or `off`. Always `off` with `OA_CONTENT_SAME_SITE=true`. Published types live in `<OA_DATA_DIR>/types/<uid>/<version>/`; their pages fetch only what their manifest's `openArtifacts.network` lists. |
+| `OA_TYPES_PUBLISH` | `admins` | Who may publish a type to the site: `admins`, `members` or `off`. Off with `OA_CONTENT_SAME_SITE=true` unless sandbox mode is enabled. Published types live in `<OA_DATA_DIR>/types/<uid>/<version>/`; their pages fetch only what their manifest's `openArtifacts.network` lists. |
 | `OA_SAMPLE` | `viewer-key` | Controls a page's `sample` calls and the editor features that use them. With `viewer-key`, each viewer keeps their key in the browser and calls the endpoint directly. With `off`, calls return `tools_unavailable` without a prompt. Media sources and their consent prompts work independently. The start-up line `models:` shows the setting. |
 | `OA_SAMPLE_ENDPOINTS` | any https | Comma-separated origins a viewer may use as a model endpoint (`https://api.openai.com,https://gateway.example.com`); the app origin's `connect-src` allows exactly these. Unset: any https endpoint (`connect-src https:`). |
 | `OA_MEDIA` | `viewer-key` | Whether a page's `media` and an editor's media features may use a viewer's own key on the site: `viewer-key` (each viewer adds their own key in Settings → Models, kept in their browser; the browser calls the provider, never this server) or `off` (no media rows in Settings; a page has no `media`, except the kinds a host plugin's `media` makes). Only the owner and editors of an artifact make media for it. The start-up line `media:` says which, and names the plugin's kinds. |

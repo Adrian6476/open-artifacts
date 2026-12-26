@@ -13,6 +13,7 @@ export type Contract = string;
 
 /** What the server writes into the page as `window.__OPEN_ARTIFACTS_FRAME`, before the runtime loads. */
 export interface FrameBoot {
+  opaque?: boolean;
   /** The inner shell's origin: the only window the runtime talks to. */
   shellOrigin: string;
   /** The artifact id. */
@@ -40,6 +41,7 @@ export interface CapGrant {
 
 /** `GET /api/frame/session`: what the inner shell needs to start. */
 export interface FrameSession {
+  opaque?: boolean;
   id: string;
   title: string;
   key: string | null;

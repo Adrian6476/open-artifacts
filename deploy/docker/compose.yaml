@@ -28,6 +28,7 @@ services:
       OA_ADDITIONAL_ORIGINS: ${OA_ADDITIONAL_ORIGINS:-}
       OA_CONTENT_ORIGIN: https://{id}.${CONTENT_DOMAIN:?set CONTENT_DOMAIN in .env}
       # true only when CONTENT_DOMAIN is APP_HOST's own domain (docs/hosting.md, "One domain for both").
+      OA_PAGE_ISOLATION: ${OA_PAGE_ISOLATION:-default}
       OA_CONTENT_SAME_SITE: ${OA_CONTENT_SAME_SITE:-false}
       OA_FRAME_ANCESTORS: ${OA_FRAME_ANCESTORS:-}
       OA_GROUP_FOLDERS: ${OA_GROUP_FOLDERS:-}

@@ -54,6 +54,17 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   const SHELL = boot.shellOrigin || '';
   const parentWin = window.parent;
   const framed = !!SHELL && !!parentWin && parentWin !== window;
+  // Start before application scripts. Only the parent at the configured origin receives the port.
+  let opaquePort: MessagePort | undefined;
+  if (boot.opaque) {
+    const channel = new URL(location.href).searchParams.get('oa_channel');
+    if (!framed || !channel || window.origin !== 'null') return;
+    const { port1, port2 } = new MessageChannel();
+    opaquePort = port1;
+    Object.defineProperty(w, '__oaPort', { value: port1 });
+    port1.onmessage = ({ data }) => window.dispatchEvent(new MessageEvent('message', { data, origin: SHELL, source: parentWin }));
+    parentWin.postMessage({ oaChannel: channel }, SHELL, [port2]);
+  }
   const INIT_TIMEOUT_MS = 10_000;
   /** While the document is still parsing (and nothing waits on a capability), the wait for the shell starts over, up to this far into the page's life. */
   const INIT_PARSING_LIMIT_MS = 35_000;
@@ -127,7 +138,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (!framed) return;
     try {
       // includeUserActivation: Chromium's, ignored elsewhere.
-      if (activation) parentWin.postMessage(msg, { targetOrigin: SHELL, includeUserActivation: true } as WindowPostMessageOptions);
+      if (opaquePort) opaquePort.postMessage(msg);
+      else if (activation) parentWin.postMessage(msg, { targetOrigin: SHELL, includeUserActivation: true } as WindowPostMessageOptions);
       else parentWin.postMessage(msg, SHELL);
     } catch {
       // the shell went away
@@ -235,7 +247,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
         const options: WindowPostMessageOptions & { includeUserActivation?: boolean } = { targetOrigin: SHELL };
         if (transfer && transfer.length) options.transfer = transfer;
         if (activation) options.includeUserActivation = true;
-        parentWin.postMessage(msg, options);
+        if (opaquePort) opaquePort.postMessage(msg, transfer ?? []);
+        else parentWin.postMessage(msg, options);
       } catch (e) {
         pending.delete(id);
         p.reject({ code: 'invalid_argument', message: String((e as Error)?.message || e) });
@@ -1693,7 +1706,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       const msg: Record<string, unknown> = { __frame_cap: true, cap: 'sample', id, method, args };
       if (brokerGen !== undefined) msg.brokerGen = brokerGen;
       try {
-        if (activation) parentWin.postMessage(msg, { targetOrigin: SHELL, includeUserActivation: true } as WindowPostMessageOptions);
+        if (opaquePort) opaquePort.postMessage(msg);
+        else if (activation) parentWin.postMessage(msg, { targetOrigin: SHELL, includeUserActivation: true } as WindowPostMessageOptions);
         else parentWin.postMessage(msg, SHELL);
         return true;
       } catch {
@@ -1795,7 +1809,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       const msg: Record<string, unknown> = { __frame_cap: true, cap: 'mcp', id, method, args };
       if (brokerGen !== undefined) msg.brokerGen = brokerGen;
       try {
-        parentWin.postMessage(msg, SHELL);
+        if (opaquePort) opaquePort.postMessage(msg);
+        else parentWin.postMessage(msg, SHELL);
         return true;
       } catch {
         return false;

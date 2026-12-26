@@ -414,10 +414,11 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       client: types.client,
       watch: null,
       restricted: true,
+      opaquePages: config.opaquePages,
       // A published type's page is its publisher's code over any member's artifact: no link to another site for it.
       outsideLinks: !type.policy,
       contentSecurityPolicy: (type.policy ?? policy).contentSecurityPolicy,
-      allowedNetworkOrigins: [...(type.policy ?? policy).allowedNetworkOrigins],
+      allowedNetworkOrigins: config.opaquePages ? [] : [...(type.policy ?? policy).allowedNetworkOrigins],
       page: type.page,
       // The site's folders are its own: a link inside one is followed no further than the local guard lets it.
       guard: LINK_GUARD,
@@ -644,7 +645,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
           engine.close(id);
           continue;
         }
-        const next = type.policy ?? policy;
+        const next = config.opaquePages ? policy : type.policy ?? policy;
         if (next.contentSecurityPolicy !== room.core.contentSecurityPolicy) {
           room.core.setPolicy(next.contentSecurityPolicy);
           (room.env as { allowedNetworkOrigins?: readonly string[] }).allowedNetworkOrigins = [...next.allowedNetworkOrigins];

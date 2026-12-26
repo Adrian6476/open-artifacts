@@ -95,7 +95,7 @@ export function linkTypeRoutes<C extends BaseCtx>(router: Router<C>, services: S
     route(LINK_ROUTES.typesImport),
     withAgent(async (request, ctx, agent) => {
       const site = need();
-      const refusal = typesPublishRefusal(ctx.config.typesPublish ?? 'admins', agent.user.siteRole, ctx.config.contentSameSite === true);
+      const refusal = typesPublishRefusal(ctx.config.typesPublish ?? 'admins', agent.user.siteRole, ctx.config.contentSameSite === true && !ctx.config.opaquePages);
       if (refusal) throw httpError('not_granted', refusal, { status: 403, fix: 'Ask a site admin, or keep the type on your computer.' });
       const visibility = visibilityOf(new URL(request.url).searchParams.get('visibility'));
       const contentType = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();

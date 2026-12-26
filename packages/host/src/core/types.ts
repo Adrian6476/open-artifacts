@@ -159,6 +159,8 @@ export interface HostConfig {
    * Absent means two sites, which `parseConfig` enforces. What it weakens is in `docs/hosting.md`.
    */
   contentSameSite?: boolean;
+  /** Node-only opt-in for opaque, network-restricted pages and installed types. */
+  opaquePages?: boolean;
   /**
    * `OA_TYPES_PUBLISH`: who may publish artifact types to the site (`off`, `admins`, `members`). Absent reads as
    * `admins`; `parseConfig` always sets it, and to `off` with `contentSameSite`.

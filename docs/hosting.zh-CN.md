@@ -136,6 +136,8 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 站点管理员可以在**设置 → 类型**查看本站能打开的内置类型。这个只读列表显示每种类型的名称和 ID，
 即使站点还没有作品也能查看。其他成员在这个模式下看不到「类型」。
 
+下列限制适用于默认配置。Node 分支可另行启用[受限沙箱模式](hosting-server.zh-CN.md#node-上的可选-page-沙箱)。
+
 这个模式对所有人停用[页面类作品](#页面类作品)和[发布的类型](#发布的类型)，管理员也一样。设置
 `OA_TYPES_PUBLISH=admins` 或通过 `OA_FRAME_ANCESTORS` [允许门户嵌入作品](#在门户中嵌入作品)都不会解除限制。
 

@@ -7,6 +7,15 @@ type Pair = Pick<HostConfig, 'appOrigin' | 'contentOrigin'>;
 /** Node entry points share the normal configuration parser and a single catalog. */
 export function parseNodeConfig(env: Record<string, string | undefined>): HostConfig {
   const primary = parseConfig(env);
+  const mode = env.OA_PAGE_ISOLATION?.trim() || 'default';
+  if (mode !== 'default' && mode !== 'sandbox') throw new ConfigError('OA_PAGE_ISOLATION', 'expected default or sandbox.');
+  if (mode === 'sandbox') {
+    if ((env.OA_PAGE_NETWORK && env.OA_PAGE_NETWORK !== 'self') || primary.pageCdnOrigins?.length) {
+      throw new ConfigError('OA_PAGE_ISOLATION', 'sandbox requires self networking and no CDN origins.');
+    }
+    primary.opaquePages = true;
+    primary.typesPublish = env.OA_TYPES_PUBLISH?.trim().toLowerCase() === 'off' ? 'off' : 'admins';
+  }
   const raw = env.OA_ADDITIONAL_ORIGINS?.trim();
   if (!raw) return primary;
   const invalid = (message: string) => new ConfigError('OA_ADDITIONAL_ORIGINS', message);

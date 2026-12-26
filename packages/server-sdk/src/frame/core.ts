@@ -1061,7 +1061,8 @@ export class FrameCore {
       ...this.devices(),
       flags,
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
-      ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
+      ...(this.env.opaquePages ? { opaque: true, sandbox: 'allow-scripts allow-downloads' }
+        : this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
       ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
       me: wireUser(viewer, this.scopes),
       canExport: viewer.level === 'owner' || viewer.canExport === true,
@@ -1777,6 +1778,19 @@ export class FrameCore {
     reply.headers['Referrer-Policy'] = 'no-referrer';
     if (reply.status >= 400 && !String(req.url).endsWith('/_files.json')) this.log(`content ${req.method} ${req.url} → ${reply.status}`);
     if (this.contentSecurityPolicy) reply.headers = { 'Content-Security-Policy': this.contentSecurityPolicy, ...reply.headers };
+    if (this.env.opaquePages) {
+      // Also constrain direct navigations and uploaded documents. No credentialed CORS for null origins.
+      const { shell, outer, content } = this.originsOf(req);
+      const source = content ?? (reader ? this.env.pageOrigin(reader) : "'none'");
+      reply.headers['Content-Security-Policy'] = [
+        'sandbox allow-scripts allow-downloads', "default-src 'none'", "base-uri 'none'", "form-action 'none'",
+        "frame-ancestors " + [shell, ...(outer ?? this.env.origins.outer ?? [])].join(' '),
+        "script-src 'unsafe-inline' " + source, "style-src 'unsafe-inline' " + source,
+        'img-src data: blob: ' + source, 'media-src data: blob: ' + source, 'font-src data: ' + source,
+      ].join('; ');
+      reply.headers['X-Content-Type-Options'] = 'nosniff';
+      reply.headers['Cache-Control'] = 'no-store';
+    }
     return reply;
   }
 
@@ -1839,9 +1853,10 @@ export class FrameCore {
   private loadedByShell(req: FrameRequest): boolean {
     const dest = req.headers['sec-fetch-dest'];
     const site = req.headers['sec-fetch-site'];
+    if (this.env.opaquePages && dest !== 'iframe') return false;
     if (dest === 'document' || site === 'same-origin') return true;
     const referer = req.headers.referer;
-    if (!referer) return dest === undefined && site === undefined;
+    if (!referer) return !this.env.opaquePages && dest === undefined && site === undefined;
     try {
       return this.originsOf(req).shellOrigins.has(new URL(referer).origin);
     } catch {
@@ -1866,6 +1881,7 @@ export class FrameCore {
     // The page's origin knows its reader only by the read-only token: what it is given is that viewer's grants.
     const { shell } = this.originsOf(req);
     const boot: FrameBoot = {
+      ...(this.env.opaquePages ? { opaque: true } : {}),
       shellOrigin: shell,
       id: this.id,
       key: this.declaration.key,

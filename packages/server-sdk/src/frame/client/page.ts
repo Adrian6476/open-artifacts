@@ -45,7 +45,9 @@ import type { FrameBoot } from '../wire.ts';
   function post(msg: Fields): void {
     if (!framed || nested) return;
     try {
-      parentWin.postMessage(msg, SHELL);
+      const port = (w as Window & { __oaPort?: MessagePort }).__oaPort;
+      if (port) port.postMessage(msg);
+      else parentWin.postMessage(msg, SHELL);
     } catch {
       // the shell went away
     }

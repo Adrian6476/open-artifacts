@@ -453,3 +453,23 @@ Page artifacts for the whole host. A content host can never serve as an app.
 Sign in separately on each app. Share links, editors and MCP discovery follow the entry point in use.
 Register each app's callback with your identity provider. Commands outside a request and background webhook
 delivery use the primary address. Removing the array restores single-entry routing without migrating data.
+
+## Optional sandbox for Page artifacts on Node
+
+This fork supports `OA_PAGE_ISOLATION=sandbox`. Set it with `OA_CONTENT_SAME_SITE=true` to keep
+the eight built-in editors and also run restricted Page artifacts and administrator-published types.
+The default still disables pages on same-site installations. Use HTTPS and separate hostnames.
+This option does not give sibling domains separate browser sites. Keep shared-domain cookies off
+the content hosts and use trusted publishers only.
+
+The page runs with scripts and downloads in an opaque iframe. The host also sends a sandbox CSP
+on content responses. Each load negotiates a private MessagePort using the expected iframe window
+and a one-use channel ID. The existing capability broker and server permissions still apply.
+Use bundled classic scripts, inline styles, and `window.openArtifacts.use('db')` for persistent data.
+Network access, CDN settings, direct page visits, nested frames, workers, browser storage and form
+submission are unavailable. Module imports, device permissions, and gesture-dependent actions
+may fail. Network permissions declared by a type cannot expand this policy. Publishing is limited
+to admins or disabled with `OA_TYPES_PUBLISH=off`. The regular whiteboard editor is unchanged.
+
+To revert, remove the option and restart. Same-site installations will no longer open Page or
+installed types. Export those artifacts first. Keep the host and frame client on the same build.

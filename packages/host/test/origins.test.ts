@@ -29,3 +29,15 @@ test('content cannot share a site with any app by default, including other pairs
   assert.equal(sameSite(crossed.appOrigin).contentSameSite, true);
   assert.throws(() => sameSite('https://art-1234567890.content.example.net'), /artifact/);
 });
+
+test('opaque pages require explicit opt-in and restrict type publishing and networking', () => {
+  const settings = { ...env, OA_CONTENT_SAME_SITE: 'true', OA_CONTENT_ORIGIN: 'https://{id}-oa.example.com' };
+  assert.equal(parseNodeConfig(settings).typesPublish, 'off');
+  const sandbox = { ...settings, OA_PAGE_ISOLATION: 'sandbox' };
+  assert.equal(parseNodeConfig(sandbox).opaquePages, true);
+  assert.equal(parseNodeConfig({ ...sandbox, OA_TYPES_PUBLISH: 'members' }).typesPublish, 'admins');
+  assert.equal(parseNodeConfig({ ...sandbox, OA_TYPES_PUBLISH: 'off' }).typesPublish, 'off');
+  assert.throws(() => parseNodeConfig({ ...sandbox, OA_PAGE_NETWORK: 'https' }));
+  assert.throws(() => parseNodeConfig({ ...sandbox, OA_PAGE_CDN_ORIGINS: 'https://cdn.example.org' }));
+  assert.throws(() => parseNodeConfig({ ...sandbox, OA_PAGE_ISOLATION: 'invalid' }));
+});

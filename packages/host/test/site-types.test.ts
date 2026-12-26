@@ -16,6 +16,7 @@ import { rawZip } from '../../server-sdk/test/zip-builder.ts';
 import { packageOf, UID } from './site-type-fixture.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { mayDownloadSiteType, mayListSiteType, mayPublishTypes, SiteTypes, typesPublishRefusal, type SiteTypeCandidate } from '../src/core/catalog/site-types.ts';
+import { parseNodeConfig } from '../src/node/origins.ts';
 import { ConfigError, parseConfig } from '../src/core/config.ts';
 import type { UserRecord } from '../src/core/types.ts';
 import { parseNodeEnv } from '../src/node/env.ts';
@@ -201,7 +202,7 @@ function artifactArchive(o: { type?: string; typeUid?: string | null; title?: st
   return new Uint8Array(rawZip([{ name: 'poll/.artifact.json', data: JSON.stringify(marker) }, { name: 'poll/poll.json', data: JSON.stringify({ title: o.title ?? 'Lunch poll' }) }]));
 }
 
-describe('types on a Node site', () => {
+for (const sandbox of [false, true]) describe(`types on a Node site (sandbox=${sandbox})`, () => {
   let dir: string;
   let host: RunningHost;
   let port: number;
@@ -237,7 +238,7 @@ describe('types on a Node site', () => {
     await mkdir(join(uiDir, 'shell'), { recursive: true });
     await mkdir(join(uiDir, 'home'), { recursive: true });
     port = await freePort();
-    const config = parseConfig({ OA_APP_ORIGIN: `http://localhost:${port}`, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${port}`, OA_SIGNING_KEYS: KEYS[0]!, OA_OWNER_KEY: 'o'.repeat(30) });
+    const config = parseNodeConfig({ ...(sandbox ? { OA_CONTENT_SAME_SITE: 'true', OA_PAGE_ISOLATION: 'sandbox' } : {}), OA_APP_ORIGIN: `http://localhost:${port}`, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${port}`, OA_SIGNING_KEYS: KEYS[0]!, OA_OWNER_KEY: 'o'.repeat(30) });
     const env = { ...parseNodeEnv({ OA_DATA_DIR: join(dir, 'data'), OA_PORT: String(port), OA_BIND: '127.0.0.1' }), assetsDir: assets };
     host = await startHost({ config, env, uiDir, log: () => undefined, pages: { typesDir: TYPES_DIR, clientDir: client } });
     admin = await host.catalog.createUser({ name: 'Root', email: 'root@example.com', emailVerified: true, siteRole: 'admin' });
@@ -315,10 +316,15 @@ describe('types on a Node site', () => {
     assert.equal(session.me.isOwner, true);
     assert.equal(session.outsideLinks, false, 'a published type\'s page: the shell opens no link to another site for it');
     const pageHost = new URL(session.contentOrigin as string).host;
-    const index = await call(port, `/_f/${session.ver}/`, { host: pageHost });
+    const index = await call(port, `/_f/${session.ver}/`, { host: pageHost, referer: session.shellOrigin + '/', 'sec-fetch-dest': 'iframe' });
     assert.equal(index.status, 200, index.body);
     assert.match(index.body, /v1\.0\.0/);
-    assert.equal(index.headers['content-security-policy'], installedTypeCsp([]));
+    if (sandbox) {
+      assert.equal(session.sandbox, 'allow-scripts allow-downloads');
+      assert.equal(session.opaque, true);
+      assert.match(String(index.headers['content-security-policy']), /sandbox allow-scripts allow-downloads;/);
+      assert.equal((await call(port, `/_f/${session.ver}/`, { host: pageHost })).status, 403);
+    } else assert.equal(index.headers['content-security-policy'], installedTypeCsp([]));
     const css = await call(port, `/_f/${session.ver}/artifact-type/poll.css`, { host: pageHost });
     assert.equal(css.body, '/* 1.0.0 */');
     assert.equal(host.link.pages && (await host.link.pages.capabilities(art)), null, 'its capabilities are its type\'s, not the artifact\'s');
@@ -332,9 +338,10 @@ describe('types on a Node site', () => {
     assert.equal(result.type.visibility, 'link', 'kept');
     const { session } = await sessionOf(art, member);
     const pageHost = new URL(session.contentOrigin as string).host;
-    const index = await call(port, `/_f/${session.ver}/`, { host: pageHost });
+    const index = await call(port, `/_f/${session.ver}/`, { host: pageHost, referer: session.shellOrigin + '/', 'sec-fetch-dest': 'iframe' });
     assert.match(index.body, /v1\.1\.0/);
-    assert.equal(index.headers['content-security-policy'], installedTypeCsp(['https://api.example.com']));
+    if (sandbox) assert.ok(!String(index.headers['content-security-policy']).includes('api.example.com'));
+    else assert.equal(index.headers['content-security-policy'], installedTypeCsp(['https://api.example.com']));
     assert.deepEqual(await readdir(join(dir, 'data', 'types', UID)), ['1.1.0']);
   });
 

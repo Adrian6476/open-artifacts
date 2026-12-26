@@ -258,7 +258,7 @@ async function importCommand(env: Env, args: string[]): Promise<void> {
     let imported: { type: string; title: string };
     try {
       // A page artifact (told by its .artifact.json) only where pages run: an artifact domain of their own.
-      const pages = !config.contentSameSite;
+      const pages = !config.contentSameSite || !!config.opaquePages;
       // A published type's artifact too (by its .artifact.json type and typeUid), where pages run.
       const siteTypes = pages ? nodeSiteTypes({ dataDir: node.dataDir, driver, store }) : null;
       await siteTypes?.load();

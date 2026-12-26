@@ -115,6 +115,8 @@ type Any = any;
   /** The frame that still shows the last page while the next one loads under it. */
   let leaving: HTMLIFrameElement | null = null;
   let pageWin: Window | null = null;
+  let channelId = '';
+  let pagePort: MessagePort | null = null;
   let contentOrigin = '';
   let ver = '';
   /** The broker generation: a call stamped with another is refused. */
@@ -361,7 +363,8 @@ type Any = any;
   function toPage(msg: unknown): void {
     if (!pageWin || !contentOrigin) return;
     try {
-      pageWin.postMessage(msg, contentOrigin);
+      if (session?.opaque) pagePort?.postMessage(msg);
+      else pageWin.postMessage(msg, contentOrigin);
     } catch {
       // the page is reloading
     }
@@ -529,7 +532,12 @@ type Any = any;
     // the page remembers where they were from one visit to the next.
     const own = !session?.snapshot && !embedAsked && !params.has('open_artifacts_card') && window.parent === window.top;
     f.name = JSON.stringify({ tab: pageTab, ...(own ? { keep: true } : {}) });
-    f.src = pageUrl(v);
+    pagePort?.close();
+    pagePort = null;
+    channelId = session?.opaque ? crypto.randomUUID() : '';
+    const target = new URL(pageUrl(v));
+    if (channelId) target.searchParams.set('oa_channel', channelId);
+    f.src = target.href;
     f.addEventListener('load', () => {
       // A frame put in this one's place loads the page now.
       if (f !== frame) return;
@@ -755,6 +763,21 @@ type Any = any;
   window.addEventListener('message', (ev) => {
     const m = ev.data;
     if (!m || typeof m !== 'object') return;
+    // An opaque frame has no usable origin for postMessage replies. Bind one private
+    // port to this exact iframe and load, then refuse further window messages from it.
+    if (session?.opaque && frame && ev.source === frame.contentWindow) {
+      const port = ev.ports[0];
+      if (pagePort || ev.origin !== 'null' || !port || !channelId || m.oaChannel !== channelId) return;
+      channelId = '';
+      pageWin = frame.contentWindow;
+      pagePort = port;
+      port.onmessage = ({ data }) => {
+        if (pagePort !== port || !data || typeof data !== 'object') return;
+        takeOver();
+        void fromPage(data, false);
+      };
+      return;
+    }
     // A whiteboard showing this page in place of a link card hears the page's offer of a private port through
     // each frame around it; the board alone decides whether to answer.
     if (frame && ev.source === frame.contentWindow && (m as { boardEmbed?: unknown }).boardEmbed === 'port') {

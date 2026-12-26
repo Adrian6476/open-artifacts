@@ -155,6 +155,8 @@ The guides show how to set it up: [LAN](hosting-lan.md#one-domain-for-both),
 **Settings → Types** shows site admins a read-only list of the built-in editors on this site. It includes each
 type's name and ID, even on an empty site. Other members have no Types section in this mode.
 
+The following defaults apply unless the Node fork uses [sandbox mode](hosting-server.md#optional-sandbox-for-page-artifacts-on-node).
+
 [Page artifacts](#page-artifacts) and [published types](#published-types) are disabled for everyone, including
 admins. Setting `OA_TYPES_PUBLISH=admins` or allowing a [trusted portal](#embedding-an-artifact-in-a-portal)
 in `OA_FRAME_ANCESTORS` leaves that restriction in place.

@@ -424,7 +424,7 @@ async function assemble(options: StartHostOptions, ground: Ground, log: (line: s
   // `OA_AUTH=[]` needs a plugin that signs people in: without one, nobody could, so the host does not start.
   const signInProblem = signInMethodsProblem(config, plugins);
   if (signInProblem) throw new ConfigError('OA_AUTH', signInProblem);
-  const pages = options.pages === false || config.contentSameSite ? null : (options.pages ?? {});
+  const pages = options.pages === false || (config.contentSameSite && !config.opaquePages) ? null : (options.pages ?? {});
   // The published types run where pages run (they are pages of a type someone published).
   const siteTypes = pages ? nodeSiteTypes({ dataDir: env.dataDir, driver: catalog.driver, log, store }) : null;
   await siteTypes?.load();

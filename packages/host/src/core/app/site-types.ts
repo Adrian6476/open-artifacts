@@ -106,7 +106,7 @@ export function siteTypeRoutes(router: Router<AppCtx>): void {
   router.get(siteTypeApiPath(SITE_TYPE_ROUTES.list), async (request, ctx) => {
     const { person } = await signedIn(request, ctx);
     const rows = ctx.siteTypes ? (await new SiteTypes(ctx.catalog.driver, () => ctx.now()).all()).filter((row) => mayListSiteType(row, actorOf(person))) : [];
-    const refusal = ctx.siteTypes ? typesPublishRefusal(ctx.config.typesPublish ?? 'admins', person.siteRole, ctx.config.contentSameSite === true) : 'This site keeps no published types.';
+    const refusal = ctx.siteTypes ? typesPublishRefusal(ctx.config.typesPublish ?? 'admins', person.siteRole, ctx.config.contentSameSite === true && !ctx.config.opaquePages) : 'This site keeps no published types.';
     const result: SiteTypesResult = { types: await linkSiteTypes(ctx, rows, person.id), notice: THIRD_PARTY_NOTICE, publish: { allowed: refusal === null, refusal } };
     return json(result);
   });
@@ -136,7 +136,7 @@ export function siteTypeRoutes(router: Router<AppCtx>): void {
     if (row.unpublished) throw httpError('conflict', `${row.id} is unpublished: publish it again to list it.`, { status: 409, fix: `open-artifacts types publish ${row.id} --remote <this site>` });
     // Showing it to more people is publishing it to them: only someone the site lets publish now.
     if (REACH[to] > REACH[row.visibility]) {
-      const refusal = typesPublishRefusal(ctx.config.typesPublish ?? 'admins', person.siteRole, ctx.config.contentSameSite === true);
+      const refusal = typesPublishRefusal(ctx.config.typesPublish ?? 'admins', person.siteRole, ctx.config.contentSameSite === true && !ctx.config.opaquePages);
       if (refusal) throw httpError('not_granted', refusal, { status: 403, fix: 'Ask a site admin.' });
     }
     if (to === row.visibility) return json(await siteTypeDetail(ctx, row, person));
