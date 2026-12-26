@@ -25,6 +25,7 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { freePort } from './lib/docs-rig.mjs';
+import { CARET_SET } from './lib/editor.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir } from './lib/target.mjs';
 
@@ -127,6 +128,7 @@ describe('choosing who gets a comment', { skip: skip() }, () => {
         p.closest('.ProseMirror').focus();
         const node = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
         getSelection().setBaseAndExtent(node, 0, node, node.length);
+        ${CARET_SET};
         return true;
       })()`);
       await sleep(200);

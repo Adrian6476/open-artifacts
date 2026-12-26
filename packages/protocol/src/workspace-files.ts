@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { OpenArtifactsError } from './errors.ts';
+import { whenFree } from './steadily.ts';
 
 function includesPath(root: string, target: string): boolean {
   const path = relative(root, target);
@@ -56,7 +57,7 @@ export class WorkspaceDirectory {
     const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
     try {
-      renameSync(tmp, file);
+      whenFree(() => renameSync(tmp, file));
     } catch (error) {
       try { unlinkSync(tmp); } catch { /* Preserve the original error. */ }
       throw error;
